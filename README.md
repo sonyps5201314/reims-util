@@ -193,6 +193,16 @@ checking each against Apple's chunklist as it arrives; when one finishes its sha
 of what another has left. `--connections N` changes how many (1 to 16), and `--connections 1`
 downloads in order on one.
 
+An offline installer's package, the bulk of it, can also come from a download manager:
+`--print-urls` prints where Apple serves it and its chunklist, and `--package FILE` copies the
+downloaded file into the image, checking each chunk against Apple's chunklist as it goes, and
+refuses a file that differs anywhere. The recovery image is still downloaded.
+
+```sh
+reims-util offline-installer 26.7.1 --print-urls
+reims-util offline-installer 26.7.1 --package ~/Downloads/InstallAssistant.pkg
+```
+
 ### Interrupted downloads
 
 An installer is written as a `.part` file next to where it ends up. If it stops, whether you

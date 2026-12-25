@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `offline-installer --print-urls` prints the URLs of the installer's package and its chunklist,
+  to download the package with a download manager, and `--package FILE` uses that file instead
+  of downloading the package: it is copied into the image and checked chunk by chunk against
+  Apple's chunklist as it is. A file of another size is refused before anything is downloaded,
+  and one that differs from the chunklist anywhere at the first chunk that does.
 - Installers download over 4 connections at once (`--connections N`, 1 to 16; 1 downloads in
   order on one, as before). Each connection fetches a run of the file's chunks and checks each
   chunk against Apple's chunklist as it completes; a connection whose run is done takes the
