@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- On Windows the cache is `%LOCALAPPDATA%\reims-util` (unless `XDG_CACHE_HOME` is set), so
+  reims-util runs from PowerShell and cmd, which set no `HOME`, and shares one cache with Git
+  Bash.
 - An OpenCore image named `.vmdk` is written as VMware attaches it: the raw image as
   `<name>-flat.vmdk` and VMware's descriptor of it (`monolithicFlat`) as `<name>.vmdk`.
   `offline-installer --vmdk` writes such a descriptor beside the installer image, naming the
