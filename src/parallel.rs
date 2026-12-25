@@ -543,7 +543,7 @@ mod tests {
                     corrupted = true;
                 }
                 served += 1;
-                let cut = served % 3 == 0;
+                let cut = served.is_multiple_of(3);
                 let head = format!(
                     "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{b}/{}\r\n\
                      Content-Length: {}\r\nConnection: close\r\n\r\n",
