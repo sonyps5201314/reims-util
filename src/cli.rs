@@ -71,7 +71,8 @@ and OVMF_VARS.fd go beside the image, where reims-ctl finds them.
 
 #[derive(Args, Clone, Debug)]
 pub struct OpencoreArgs {
-    /// The image to write: qcow2 for a .qcow2 name, else a raw disk image
+    /// The image to write: qcow2 for a .qcow2 name, a raw image and VMware's descriptor of it
+    /// (<name>-flat.vmdk and <name>.vmdk) for a .vmdk name, else a raw disk image
     #[arg(short, long, default_value = "OpenCore.qcow2")]
     pub output: PathBuf,
     /// The Mac model to claim to be: iMac20,1 (macOS 10.15.6 to 26) or iMacPro1,1 (10.13 to 15)
@@ -123,6 +124,10 @@ pub struct OpencoreArgs {
     /// Repeat it for more: they load in the order given
     #[arg(long = "add-kext", value_name = "PATH[,MIN[,MAX]]", value_parser = added::parse)]
     pub add_kext: Vec<added::Spec>,
+    /// A plist whose keys go over the made config.plist last: a dictionary merges key by key,
+    /// anything else (a value, an array) replaces. Repeat it for more, merged in the order given
+    #[arg(long = "merge-config", value_name = "PLIST")]
+    pub merge_config: Vec<PathBuf>,
     /// Accepted and ignored: --no-apv-arm64-port and --no-video, whose kexts images no longer
     /// carry
     #[arg(
@@ -161,6 +166,10 @@ pub struct OfflineArgs {
     /// downloading it: it is checked against Apple's chunklist as it is copied
     #[arg(long, value_name = "FILE")]
     package: Option<PathBuf>,
+    /// Also write VMware's descriptor of the image beside it (<image name>.vmdk), which VMware
+    /// attaches as a disk; the image stays as it is
+    #[arg(long)]
+    vmdk: bool,
 }
 
 const ONLINE_HELP: &str = "\
@@ -320,10 +329,21 @@ fn run_command(command: Command, json: bool, r: &dyn Reporter) -> Result<()> {
                 }
                 return finish(json, i);
             }
-            let out =
+            let mut out =
                 installer::offline_installer(i, &a.installer.output, a.package.as_deref(), r)?;
+            if a.vmdk {
+                let path = out.image.with_extension("vmdk");
+                let len = std::fs::metadata(&out.image)
+                    .with_context(|| format!("read {}", out.image.display()))?
+                    .len();
+                crate::image::vmdk::write_descriptor(&path, &out.image, len)?;
+                out.vmdk = Some(path);
+            }
             if !json {
                 println!("{}", out.image.display());
+                if let Some(v) = &out.vmdk {
+                    println!("{}", v.display());
+                }
                 eprintln!(
                     "\nTo install {} in a VM:\n  reims-ctl create mac --opencore OpenCore.qcow2 \
                      --installer {}\nthen, in Recovery, erase the VM's disk in Disk Utility \
@@ -396,6 +416,15 @@ pub fn opencore_options(a: &OpencoreArgs) -> Result<opencore::Options> {
                 .unwrap_or_else(|| PathBuf::from("."))
         }))
     };
+    let mut merge = plist::Dictionary::new();
+    for p in &a.merge_config {
+        let v: plist::Value =
+            plist::from_file(p).with_context(|| format!("read {}", p.display()))?;
+        let d = v
+            .into_dictionary()
+            .with_context(|| format!("{} is not a dictionary", p.display()))?;
+        config::merge(&mut merge, &d);
+    }
     Ok(opencore::Options {
         output: a.output.clone(),
         config: config::Options {
@@ -408,6 +437,7 @@ pub fn opencore_options(a: &OpencoreArgs) -> Result<opencore::Options> {
             hide_vm: !a.show_vm,
             graphical_picker: !a.text_picker,
             show_picker: a.show_picker,
+            merge,
         },
         add_kexts: a.add_kext.clone(),
         ovmf_dir,

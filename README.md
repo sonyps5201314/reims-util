@@ -72,7 +72,9 @@ reims-util opencore -o OpenCore.qcow2
 ```
 
 This writes a 128 MiB disk image with OpenCore 1.0.8 on its EFI partition: qcow2 for a `.qcow2`
-name, and a raw disk image for anything else (`.img`). Beside it go `OVMF_CODE.fd` and
+name, a raw image and VMware's descriptor of it for a `.vmdk` name (`OpenCore-flat.vmdk` and
+`OpenCore.vmdk`, which VMware attaches as a disk), and a raw disk image for anything else
+(`.img`). Beside it go `OVMF_CODE.fd` and
 `OVMF_VARS.fd`, with OVMF's licenses. What goes in them is downloaded from pinned sources
 (OpenCore's release and a commit of its picker icons and boot chime, OcBinaryData, from GitHub;
 OVMF from Arch Linux's `edk2-ovmf` package), checked against the hashes reims-util knows, and
@@ -115,6 +117,18 @@ What's in the image, and why:
 `--timeout` sets how long a shown picker waits (0 waits for you), `--boot-args` the kernel's boot
 arguments, and `--verbose-boot` shows the kernel's messages while it boots.
 `reims-util opencore --help` lists the rest.
+
+#### Changing config.plist
+
+`--merge-config` puts the keys of a plist of your own over the config.plist reims-util makes, for
+what a VM other than q35 on KVM needs. A dictionary merges key by key, so a plist that sets
+`Booter > Quirks > ProtectUefiServices` changes that key and keeps the others; anything else, a
+value or an array, takes the place of what was there, so one that gives `UEFI > ReservedMemory`
+gives the whole list. Repeat it for more plists, merged in the order you give them.
+
+```sh
+reims-util opencore -o OpenCore.vmdk --merge-config vmware.plist
+```
 
 #### Adding kexts
 
@@ -174,7 +188,9 @@ reims-ctl create mac --opencore OpenCore.qcow2 \
   --installer macOS-Tahoe-26.6.2-25G83-offline-installer.img --start
 ```
 
-reims-ctl uses the image where it is, read-only, so it isn't copied again. Once you're in Recovery:
+reims-ctl uses the image where it is, read-only, so it isn't copied again. For VMware, `--vmdk`
+also writes `macOS-…-offline-installer.vmdk` beside the image: VMware's descriptor of it, which
+attaches the image where it is as a disk. Once you're in Recovery:
 
 1. Open Disk Utility and erase the VM's disk as APFS. You can leave its name as it is.
 2. Quit Disk Utility, open Utilities > Terminal, and run:

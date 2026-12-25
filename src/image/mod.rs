@@ -1,5 +1,5 @@
 //! Disk images: GPT disks of FAT32 and HFS Plus volumes holding given files, written as a raw
-//! image or as qcow2.
+//! image, as qcow2, or as a raw image with VMware's descriptor of it (vmdk.rs).
 //!
 //! A disk is made as the byte ranges it holds ([`Disk`]): the volumes' structures and small files
 //! in memory, and room for big files that are downloaded into the image where they belong
@@ -10,6 +10,7 @@ pub mod fat32;
 pub mod gpt;
 pub mod hfsplus;
 pub mod qcow2;
+pub mod vmdk;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::fs::{File, OpenOptions};
@@ -21,13 +22,17 @@ use std::path::Path;
 pub enum Format {
     Raw,
     Qcow2,
+    /// A raw image, `<name>-flat.vmdk`, and VMware's descriptor of it, `<name>.vmdk`.
+    Vmdk,
 }
 
 impl Format {
-    /// qcow2 for a `.qcow2` path, raw for any other (`.img`, `.raw`).
+    /// qcow2 for a `.qcow2` path, VMware's for a `.vmdk` one, raw for any other (`.img`,
+    /// `.raw`).
     pub fn for_path(p: &Path) -> Format {
         match p.extension().and_then(|e| e.to_str()) {
             Some(e) if e.eq_ignore_ascii_case("qcow2") => Format::Qcow2,
+            Some(e) if e.eq_ignore_ascii_case("vmdk") => Format::Vmdk,
             _ => Format::Raw,
         }
     }
@@ -244,6 +249,12 @@ fn serial() -> Result<u32> {
 /// Writes `disk` to `path` in `format`, through a `.part` file renamed over it. A raw image is
 /// sparse where the disk is zero.
 pub fn write(disk: &Disk, path: &Path, format: Format) -> Result<()> {
+    if format == Format::Vmdk {
+        // The descriptor goes last, so it never names an image that is not all there.
+        let flat = vmdk::flat_path(path);
+        write(disk, &flat, Format::Raw)?;
+        return vmdk::write_descriptor(path, &flat, disk.size);
+    }
     disk.check()?;
     create_parent(path)?;
     let part = crate::http::part_path(path);
@@ -255,7 +266,7 @@ pub fn write(disk: &Disk, path: &Path, format: Format) -> Result<()> {
             qcow2::write(&bytes, &mut w)?;
             w.flush()?;
         }
-        Format::Raw => {
+        Format::Raw | Format::Vmdk => {
             f.set_len(disk.size)?;
             disk.write_bytes(&mut f)?;
         }
