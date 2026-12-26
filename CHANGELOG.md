@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An OpenCore image made again over an existing one keeps its disk and partition GUIDs, so the
+  firmware's boot entry for it still finds it (VMware's firmware otherwise boots macOS from the
+  VM's disk without OpenCore).
 - `opencore --add-dir DIR[,DEST]` copies a folder onto the image's volume, as `DEST` (a path from
   its root), for files to use from Recovery.
 - On Windows the cache is `%LOCALAPPDATA%\reims-util` (unless `XDG_CACHE_HOME` is set), so
