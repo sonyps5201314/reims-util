@@ -8,6 +8,11 @@
 //! it is on completes. So every connection keeps busy to the end, and a slow one holds up no more
 //! than the chunk it is fetching.
 //!
+//! A response that ends early leaves what it sent of its chunk with the connection, and the next
+//! request asks for the rest of that chunk: a network that cuts every connection off before a
+//! chunk's end still gets each chunk through, a piece at a time. A request that brings any byte
+//! counts as no failure, as on the sequential path ([`http::MAX_FAILURES`]).
+//!
 //! What a previous run left is checked first, chunk by chunk, wherever it is in the file (a
 //! parallel download fills its file out of order), and only the chunks that fail are fetched.
 
@@ -331,7 +336,9 @@ fn fetch(
 ) -> Result<()> {
     let mut failures = 0u32;
     let mut buf = vec![0u8; 1 << 18];
+    // What has arrived of the chunk at position `held` in `todo`, the one this connection is on.
     let mut chunk = Vec::new();
+    let mut held: Option<usize> = None;
     'requests: loop {
         if s.stop.load(Ordering::SeqCst) {
             return Ok(());
@@ -359,10 +366,16 @@ fn fetch(
             last += 1;
             len += s.size(s.todo[last]);
         }
-        let start = s.offsets[first];
+        // Where an earlier response on this chunk stopped, or its start.
+        if held != Some(run.next) {
+            chunk.clear();
+            held = None;
+        }
+        let start = s.offsets[first] + chunk.len() as u64;
+        let end = s.offsets[first] + len - 1;
         let mut req = agent
             .get(url)
-            .header("Range", format!("bytes={start}-{}", start + len - 1));
+            .header("Range", format!("bytes={start}-{end}"));
         for (k, v) in s
             .headers
             .read()
@@ -413,11 +426,15 @@ fn fetch(
         }
 
         let mut body = resp.into_body().into_reader();
-        let mut fetched = false;
+        // Whether this response brought any byte.
+        let mut received = false;
         for pos in run.next..=last {
             let c = s.todo[pos];
             let size = s.size(c) as usize;
-            chunk.clear();
+            if held != Some(pos) {
+                chunk.clear();
+                held = Some(pos);
+            }
             while chunk.len() < size {
                 if s.stop.load(Ordering::SeqCst) || r.cancelled() {
                     return Ok(());
@@ -425,18 +442,21 @@ fn fetch(
                 let want = (size - chunk.len()).min(buf.len());
                 match io::Read::read(&mut body, &mut buf[..want]) {
                     Ok(0) => {
-                        // Ended early: the next request goes on from this chunk.
-                        if fetched {
+                        // Ended early: the next request goes on from where this one stopped.
+                        if received {
                             failures = 0;
                         } else {
                             wait(s, &mut failures, tries, "the connection closed", url, r)?;
                         }
                         continue 'requests;
                     }
-                    Ok(n) => chunk.extend_from_slice(&buf[..n]),
+                    Ok(n) => {
+                        chunk.extend_from_slice(&buf[..n]);
+                        received = true;
+                    }
                     Err(e) => {
                         // A request on a slow connection ends this way when its time is up.
-                        if fetched {
+                        if received {
                             failures = 0;
                         } else {
                             wait(s, &mut failures, tries, &format!("{e}"), url, r)?;
@@ -445,6 +465,8 @@ fn fetch(
                     }
                 }
             }
+            // Whole: checked, then written; a damaged one is fetched again from its start.
+            held = None;
             if Sha256::digest(&chunk)[..] != s.chunks[c].1[..] {
                 if s.bad_chunks.fetch_add(1, Ordering::SeqCst) >= 3 {
                     bail!("{url} keeps arriving damaged");
@@ -457,7 +479,6 @@ fn fetch(
             }
             write_at(file, &chunk, base + s.offsets[c]).context("write the download")?;
             s.good.fetch_add(size as u64, Ordering::Relaxed);
-            fetched = true;
             failures = 0;
             let mut runs = s.runs.lock().unwrap_or_else(PoisonError::into_inner);
             runs[me].next = pos + 1;
@@ -515,6 +536,24 @@ mod tests {
     /// every third response is cut off halfway, and the first response to carry chunk 2 has a
     /// byte of it wrong. Returns its URL and the bytes it sent.
     fn serve(data: Arc<Vec<u8>>, chunk: usize) -> (String, Arc<AtomicU64>) {
+        serve_with(data, Some(chunk), |served, len| {
+            if served.is_multiple_of(3) {
+                len / 2
+            } else {
+                len
+            }
+        })
+    }
+
+    /// A server for `data` that answers ranges and sends of each response's body what `keep`
+    /// says, from the number of responses so far (this one included) and the body's length. With
+    /// `damage`, the first response to carry chunk 2 of chunks that size has a byte of it wrong.
+    /// Returns its URL and the bytes it sent.
+    fn serve_with(
+        data: Arc<Vec<u8>>,
+        damage: Option<usize>,
+        keep: fn(u64, usize) -> usize,
+    ) -> (String, Arc<AtomicU64>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/file", listener.local_addr().unwrap());
         let sent = Arc::new(AtomicU64::new(0));
@@ -538,23 +577,22 @@ mod tests {
                 }
                 let (a, b) = range.unwrap();
                 let mut body = data[a..=b].to_vec();
-                if !corrupted && a <= 2 * chunk && 2 * chunk < b {
+                if let Some(chunk) = damage
+                    && !corrupted
+                    && a <= 2 * chunk
+                    && 2 * chunk < b
+                {
                     body[2 * chunk - a] ^= 0xff;
                     corrupted = true;
                 }
                 served += 1;
-                let cut = served.is_multiple_of(3);
                 let head = format!(
                     "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{b}/{}\r\n\
                      Content-Length: {}\r\nConnection: close\r\n\r\n",
                     data.len(),
                     body.len()
                 );
-                let body = if cut {
-                    &body[..body.len() / 2]
-                } else {
-                    &body[..]
-                };
+                let body = &body[..keep(served, body.len())];
                 let _ = stream.write_all(head.as_bytes());
                 let _ = stream.write_all(body);
                 counter.fetch_add(body.len() as u64, Ordering::SeqCst);
@@ -637,6 +675,32 @@ mod tests {
         let sent = sent.load(Ordering::SeqCst);
         assert!(
             sent < data.len() as u64 * 3 / 4,
+            "sent {sent} of {}",
+            data.len()
+        );
+    }
+
+    #[test]
+    fn goes_on_inside_a_chunk_when_every_response_is_cut_short() {
+        // Every response ends after 20 KiB, under a third of a chunk: a connection that began
+        // each chunk again would never get one whole.
+        let chunk = 64 << 10;
+        let (data, list) = fixture(12, chunk);
+        let (url, sent) = serve_with(data.clone(), None, |_, len| len.min(20 << 10));
+        let dest = temp("cut.bin");
+        let _ = std::fs::remove_file(&dest);
+        CONNECTIONS.store(3, Ordering::SeqCst);
+        let notes = Notes(Mutex::new(Vec::new()));
+        let mut d = Download::new(&url, "test".into());
+        d.size = Some(data.len() as u64);
+        let mut check = ChunkCheck::new(list);
+        http::download(&http::agent(), d, Dest::File(&dest), &mut check, &notes).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), *data);
+        // What each cut response sent is kept: only what a connection was sending when another
+        // took the rest of its run is sent again.
+        let sent = sent.load(Ordering::SeqCst);
+        assert!(
+            sent < data.len() as u64 * 3 / 2,
             "sent {sent} of {}",
             data.len()
         );
