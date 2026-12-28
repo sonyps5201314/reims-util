@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A download that breaks off (a response cut short, a failed request, a 5xx, a damaged chunk)
+  counts against the address its connection was on, and new connections go to the host's other
+  addresses first. In China some of the nodes Apple's CDN gives out end every response to a
+  recovery image early, while others send it whole.
 - An OpenCore image made again over an existing one keeps its disk and partition GUIDs, so the
   firmware's boot entry for it still finds it (VMware's firmware otherwise boots macOS from the
   VM's disk without OpenCore).
