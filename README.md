@@ -224,7 +224,9 @@ downloads in order on one.
 Apple's CDN answers with several nodes' addresses, and some nodes end every response early. In
 China, some send only the first mebibyte of a recovery image, or nothing. When a connection breaks
 off, the next connections go to the other addresses first. When every address in the answer is
-bad, the download still fails: then a proxy, or another DNS server, is what helps.
+bad, the download still fails: then a proxy, or another DNS server, is what helps. reims-util takes
+the proxy from `HTTPS_PROXY` (or `ALL_PROXY`, `HTTP_PROXY`), and on Windows from the proxy set in
+Windows when none of those is set. It does not read a PAC script.
 
 An offline installer's package, the bulk of it, can also come from a download manager:
 `--print-urls` prints where Apple serves it and its chunklist, and `--package FILE` copies the

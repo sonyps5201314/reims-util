@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- On Windows, with no `HTTPS_PROXY`, `ALL_PROXY` or `HTTP_PROXY` set, downloads go through the
+  proxy set in Windows (Internet Options, or a proxy tool's "system proxy" switch). A PAC script
+  is not read.
 - A download that breaks off (a response cut short, a failed request, a 5xx, a damaged chunk)
   counts against the address its connection was on, and new connections go to the host's other
   addresses first. In China some of the nodes Apple's CDN gives out end every response to a
