@@ -36,11 +36,6 @@ pub struct Cli {
     /// Print progress and the result as JSON lines on stdout
     #[arg(long, global = true)]
     pub json: bool,
-    /// How many connections an installer downloads over at once, each fetching chunks of it that
-    /// Apple's chunklist checks one by one (1 downloads in order, on one connection)
-    #[arg(long, global = true, default_value_t = 4, value_name = "N",
-          value_parser = clap::value_parser!(u8).range(1..=crate::parallel::MAX_CONNECTIONS as i64))]
-    pub connections: u8,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -318,9 +313,11 @@ fn run_command(command: Command, json: bool, r: &dyn Reporter) -> Result<()> {
             if a.print_urls {
                 if !json {
                     println!("{}", i.url);
-                    if let Some(u) = &i.integrity_url {
-                        println!("{u}");
-                    }
+                    // Without a chunklist --package takes no file.
+                    let Some(u) = &i.integrity_url else {
+                        return finish(json, i);
+                    };
+                    println!("{u}");
                     eprintln!(
                         "\n{}'s InstallAssistant.pkg is {} ({} bytes), and the second URL its \
                          chunklist. Download the package with any download manager, then:\n  \

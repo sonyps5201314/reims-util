@@ -24,8 +24,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use ureq::Agent;
 use ureq::unversioned::resolver::DefaultResolver;
+use ureq::{Agent, Proxy};
 
 /// The most each request asks for.
 pub const SEGMENT: u64 = 64 << 20;
@@ -44,8 +44,16 @@ pub fn agent() -> Agent {
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
         .user_agent(concat!("reims-util/", env!("CARGO_PKG_VERSION")))
+        .proxy(Proxy::try_from_env().filter(names_a_host))
         .build();
     nodes::agent(config, DefaultResolver::default())
+}
+
+/// Whether `p` can be connected to. Windows writes a proxy set for one protocol alone as
+/// `http=host:port` or `socks=host:port`, and ureq takes all before the port for the host, a name
+/// no server has: such a proxy is left out, and downloads go straight to the server.
+fn names_a_host(p: &Proxy) -> bool {
+    !p.host().contains('=')
 }
 
 /// A whole small response: a catalog, a chunklist, a release's manifest.
@@ -222,9 +230,7 @@ pub fn download(
         }
         Ok(())
     };
-    if let Some(chunks) = check.chunks().map(<[_]>::to_vec)
-        && parallel::connections() > 1
-    {
+    if let Some(chunks) = check.chunks().map(<[_]>::to_vec) {
         let total: u64 = chunks.iter().map(|(size, _)| *size as u64).sum();
         if d.size.is_some_and(|s| s != total) {
             bail!("{} is not the size its chunklist gives", d.url);
@@ -445,6 +451,15 @@ pub fn download(
     Ok(())
 }
 
+/// The note of a failed request: `<why>: trying again in 2 s`. reims-ctl looks for it, to stop at
+/// the first one on a computer with no network.
+pub(crate) fn trying_again(why: &str, wait: Duration) -> String {
+    format!(
+        "{why}: trying again in {}",
+        progress::duration(wait.as_secs())
+    )
+}
+
 fn retry_or_fail(
     failures: &mut u32,
     tries: u32,
@@ -456,10 +471,7 @@ fn retry_or_fail(
         bail!("{url}: {why} (gave up after {tries} tries; run again to resume)");
     }
     let wait = Duration::from_secs((1u64 << (*failures).min(5)).min(30));
-    r.note(&format!(
-        "{why}: trying again in {}",
-        progress::duration(wait.as_secs())
-    ));
+    r.note(&trying_again(why, wait));
     let until = std::time::Instant::now() + wait;
     while std::time::Instant::now() < until {
         progress::check(r)?;
@@ -511,6 +523,23 @@ pub fn hex(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The proxies Windows can hold, as ureq reads them from its registry: with `http://` before
+    /// what is there.
+    #[test]
+    fn a_proxy_for_one_protocol_is_left_out() {
+        for (set, usable) in [
+            ("127.0.0.1:7890", true),
+            ("proxy.example.com:8080", true),
+            ("http=127.0.0.1:7890", false),
+            ("socks=127.0.0.1:1080", false),
+        ] {
+            let p = Proxy::new(&format!("http://{set}")).unwrap();
+            assert_eq!(names_a_host(&p), usable, "{set}");
+        }
+        // Two protocols' are no address at all, and ureq leaves them out itself.
+        assert!(Proxy::new("http://http=127.0.0.1:7890;https=127.0.0.1:7890").is_err());
+    }
 
     #[test]
     fn parses_content_range() {
