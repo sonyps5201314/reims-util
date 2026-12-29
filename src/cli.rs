@@ -36,6 +36,12 @@ pub struct Cli {
     /// Print progress and the result as JSON lines on stdout
     #[arg(long, global = true)]
     pub json: bool,
+    /// How many connections an installer starts downloading over at once (4 by default). Where
+    /// each connection to Apple's CDN is slow, more fill the line; one the server or the network
+    /// refuses leaves its chunks to the others
+    #[arg(long, global = true, default_value_t = 4, value_name = "N",
+          value_parser = clap::value_parser!(u8).range(1..=crate::parallel::MAX_CONNECTIONS as i64))]
+    pub connections: u8,
     #[command(subcommand)]
     pub command: Option<Command>,
 }

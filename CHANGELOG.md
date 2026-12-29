@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Installers download over 4 connections at once. Each connection fetches a run of the file's
+- Installers download over 4 connections at once (`--connections N`, 1 to 16). Each connection fetches a run of the file's
   chunks and checks each chunk against Apple's chunklist before it writes it to the file; one
   whose run is done takes the second half of the longest run left. Where the server or the
   network refuses some of the connections, the others take their runs, down to one. An

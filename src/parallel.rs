@@ -29,13 +29,21 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 use std::fs::File;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use ureq::Agent;
 
-/// How many connections a download with a chunklist starts on.
-const CONNECTIONS: usize = 4;
+/// How many connections a download with a chunklist starts on (`--connections`, by default 4).
+pub static CONNECTIONS: AtomicUsize = AtomicUsize::new(4);
+
+/// The most `--connections` takes.
+pub const MAX_CONNECTIONS: usize = 16;
+
+/// [`CONNECTIONS`], from 1 to [`MAX_CONNECTIONS`].
+fn connections() -> usize {
+    CONNECTIONS.load(Ordering::Relaxed).clamp(1, MAX_CONNECTIONS)
+}
 
 /// The server answered a range with the whole file: the download goes on one connection.
 #[derive(Debug)]
@@ -274,7 +282,7 @@ pub fn download(
         return Ok(());
     }
 
-    let n = CONNECTIONS.min(todo.len());
+    let n = connections().min(todo.len());
     let runs = split(todo.len(), n);
     let shared = Shared {
         chunks,
