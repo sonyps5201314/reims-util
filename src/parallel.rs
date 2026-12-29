@@ -42,7 +42,9 @@ pub const MAX_CONNECTIONS: usize = 16;
 
 /// [`CONNECTIONS`], from 1 to [`MAX_CONNECTIONS`].
 fn connections() -> usize {
-    CONNECTIONS.load(Ordering::Relaxed).clamp(1, MAX_CONNECTIONS)
+    CONNECTIONS
+        .load(Ordering::Relaxed)
+        .clamp(1, MAX_CONNECTIONS)
 }
 
 /// The server answered a range with the whole file: the download goes on one connection.
