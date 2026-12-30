@@ -14,7 +14,9 @@
   while others send it whole.
 - Once two of a recovery image's addresses are bad, downloads go to the other CDNs Apple uses for
   these images. In China Apple's name for them is one CDN or another by turns, and the nodes of
-  one of them end every response early.
+  one of them end every response early. Only a download whose name server gave a node in China
+  goes to other nodes there. If a node of another CDN refuses the file, the download goes on to
+  the next.
 - An OpenCore image named `.vmdk` is written as VMware attaches it: the raw image as
   `<name>-flat.vmdk` and VMware's descriptor of it (`monolithicFlat`) as `<name>.vmdk`.
   `offline-installer --vmdk` writes such a descriptor beside the installer image, naming the
